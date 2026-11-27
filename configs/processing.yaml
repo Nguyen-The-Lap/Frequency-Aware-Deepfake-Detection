@@ -1,0 +1,8 @@
+# User supplies an authorized dataset metadata CSV; paths and split IDs are not bundled.
+frames_per_video: 16
+image_size: 224
+crop_margin: 0.20
+jpeg_quality: 95
+seed: 42
+# Leave null to use OpenCV's bundled frontal-face Haar cascade.
+face_cascade: null
