@@ -22,6 +22,8 @@ def main():
     parser.add_argument("--fusion", choices=["concat", "gated"])
     parser.add_argument("--frequency-method", choices=["dct", "fft", "srm"], default="dct")
     parser.add_argument("--no-pretrained", action="store_true", help="Initialize EfficientNet randomly; do not fetch weights")
+    parser.add_argument("--run-name", help="Output name for the checkpoint and history log")
+    parser.add_argument("--epochs", type=int, help="Override the configured epoch count")
     args = parser.parse_args()
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     data, model_cfg = cfg["data"], cfg["model"]
@@ -41,9 +43,13 @@ def main():
     model = DeepfakeDetector(kind=kind, pretrained=model_cfg["pretrained"] and not args.no_pretrained,
                              fusion=fusion, frequency_method=args.frequency_method)
     trainer = Trainer(model, device, cfg["learning_rate"], cfg["weight_decay"], cfg["patience"])
-    run = Path(cfg["output_dir"]) / "checkpoints" / f"ffpp_{kind}.pt"
-    history = trainer.fit(train_loader, val_loader, cfg["epochs"], run)
-    result_path = Path(cfg["output_dir"]) / "logs" / f"ffpp_{kind}_history.json"
+    run_name = args.run_name or f"ffpp_{kind}"
+    run = Path(cfg["output_dir"]) / "checkpoints" / f"{run_name}.pt"
+    epochs = args.epochs if args.epochs is not None else cfg["epochs"]
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    history = trainer.fit(train_loader, val_loader, epochs, run)
+    result_path = Path(cfg["output_dir"]) / "logs" / f"{run_name}_history.json"
     result_path.parent.mkdir(parents=True, exist_ok=True)
     result_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
     print(f"Best checkpoint: {run}")

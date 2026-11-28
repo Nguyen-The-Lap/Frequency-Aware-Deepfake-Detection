@@ -1,0 +1,51 @@
+import argparse
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Plot experiment JSON result summaries.")
+    parser.add_argument("--input", default="outputs/results/experiment_summary.json")
+    parser.add_argument("--output", default="outputs/figures/results.png")
+    args = parser.parse_args()
+
+    input_path = Path(args.input)
+    summary = json.loads(input_path.read_text(encoding="utf-8"))
+    rows = []
+    for item in summary["experiments"]:
+        if item.get("corruption"):
+            continue
+        result_path = Path(item["result"])
+        if not result_path.is_file():
+            continue
+        report = json.loads(result_path.read_text(encoding="utf-8"))
+        if item["split"] == "test":
+            rows.append((item["run"], report["video"]["accuracy"], report["video"]["roc_auc"]))
+
+    if not rows:
+        raise ValueError("No test result files were found")
+    names = [row[0] for row in rows]
+    accuracy = [row[1] for row in rows]
+    auc = [row[2] for row in rows]
+    figure, axes = plt.subplots(1, 2, figsize=(12, 5))
+    axes[0].bar(names, accuracy)
+    axes[0].set_title("Video Accuracy")
+    axes[0].set_ylabel("Accuracy")
+    axes[0].set_ylim(0, 1)
+    axes[1].bar(names, auc)
+    axes[1].set_title("Video ROC-AUC")
+    axes[1].set_ylabel("ROC-AUC")
+    axes[1].set_ylim(0, 1)
+    for axis in axes:
+        axis.tick_params(axis="x", rotation=45)
+    figure.tight_layout()
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(output_path, dpi=150)
+    print(f"Figure: {output_path}")
+
+
+if __name__ == "__main__":
+    main()

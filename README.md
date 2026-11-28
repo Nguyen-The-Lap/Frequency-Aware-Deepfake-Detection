@@ -10,6 +10,17 @@ Create manifests from official FF++ video-level split assignments. Do not create
 
 ## Data integrity and preparation
 
+The public FaceForensics++ downloader can be run after obtaining and accepting
+the dataset terms:
+
+```bat
+python scripts\faceforensics_download_v4.py data\raw\faceforensics -d original -c c23 -t videos
+python scripts\faceforensics_download_v4.py data\raw\faceforensics -d Deepfakes -c c23 -t videos
+```
+
+Use `-n 10` for a small test download. Downloaded videos are raw inputs and are
+not automatically assigned to train, validation, or test manifests.
+
 The validator enforces split isolation using `video_id` and, when supplied, `source_video_id`, `source_group_id`, and `file_hash`. To compute hashes and review perceptual near-duplicate candidates, run:
 
 ```powershell
@@ -37,7 +48,17 @@ python scripts\evaluate.py --manifest data\manifests\celebdf_v2.csv --checkpoint
 python scripts\evaluate.py --manifest data\manifests\ffpp_test.csv --checkpoint outputs\checkpoints\ffpp_rgb.pt --kind rgb --corruption jpeg --severity 3
 ```
 
-Training can initialize pretrained ImageNet weights when available; this may fetch weights from torchvision on first use. Pass `--no-pretrained` to avoid fetching and use random initialization. Test and unseen manifests are excluded from training and validation. See `docs/EXPERIMENT_PROTOCOL.md` for model-selection discipline. The code supports selected frequency bands through `FrequencyBands(selected_bands=...)`; automated experiment management, visualization, and full ablation/threshold runners remain future work.
+PowerShell users can run `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -CpuOnly` to create `.venv` and install `requirements.txt`.
+
+After manifests and checkpoints are available, run the complete configured experiment grid with:
+
+```bat
+python scripts\run_experiments.py --no-pretrained
+python scripts\visualize_results.py
+python scripts\analyze_thresholds.py --predictions outputs\results\00_rgb_concat_dct_predictions.csv
+```
+
+Training can initialize pretrained ImageNet weights when available; this may fetch weights from torchvision on first use. Pass `--no-pretrained` to avoid fetching and use random initialization. Test and unseen manifests are excluded from training and validation. See `docs/EXPERIMENT_PROTOCOL.md` for model-selection discipline. The code supports selected frequency bands through `FrequencyBands(selected_bands=...)`, configured branch/robustness experiments, result visualization, and Youden-J threshold analysis.
 
 ## Code map
 

@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -25,6 +26,9 @@ def main():
     parser.add_argument("--device", default="auto")
     parser.add_argument("--corruption", choices=["jpeg", "blur", "resize", "noise"])
     parser.add_argument("--severity", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--output", help="Optional JSON output path")
+    parser.add_argument("--predictions-output", help="Optional CSV output path")
     args = parser.parse_args()
     device = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
     ds = FrameDataset(args.manifest, image_size=args.image_size)
@@ -39,14 +43,41 @@ def main():
         for batch in loader:
             images = batch["image"].to(device)
             if args.corruption:
-                images = corrupt_batch(images, args.corruption, args.severity)
+                images = corrupt_batch(images, args.corruption, args.severity, seed=args.seed)
             logits = model(images)
             scores.extend(logits.softmax(1)[:, 1].cpu().numpy())
             labels.extend(batch["label"].numpy())
             videos.extend(batch["video_id"])
-    print("Frame-level:", evaluate_predictions(labels, scores))
+    frame_metrics = evaluate_predictions(labels, scores)
+    print("Frame-level:", frame_metrics)
     video = aggregate_video_predictions(videos, labels, scores)
-    print("Video-level:", evaluate_predictions(video.label, video.score))
+    video_metrics = evaluate_predictions(video.label, video.score)
+    print("Video-level:", video_metrics)
+    if args.predictions_output:
+        predictions_path = Path(args.predictions_output)
+        predictions_path.parent.mkdir(parents=True, exist_ok=True)
+        import pandas as pd
+        pd.DataFrame({
+            "video_id": videos,
+            "label": labels,
+            "score": np.asarray(scores, dtype=float),
+        }).to_csv(predictions_path, index=False)
+    if args.output:
+        output_path = Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "manifest": str(args.manifest),
+            "checkpoint": str(args.checkpoint),
+            "kind": args.kind,
+            "fusion": args.fusion,
+            "frequency_method": args.frequency_method,
+            "corruption": args.corruption,
+            "severity": args.severity,
+            "seed": args.seed,
+            "frame": frame_metrics,
+            "video": video_metrics,
+        }
+        output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
