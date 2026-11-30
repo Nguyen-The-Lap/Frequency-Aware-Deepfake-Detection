@@ -1,0 +1,6 @@
+frames_per_video: 4
+image_size: 128
+crop_margin: 0.20
+jpeg_quality: 90
+seed: 42
+face_cascade: null

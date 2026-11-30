@@ -10,16 +10,25 @@ Create manifests from official FF++ video-level split assignments. Do not create
 
 ## Data integrity and preparation
 
-The public FaceForensics++ downloader can be run after obtaining and accepting
-the dataset terms:
+The FaceForensics++ downloader can be run after completing the official access
+process and accepting the dataset terms. It defaults to `data/FaceForensics++`
+and enforces hard byte limits using binary GiB (1 GiB = 1,073,741,824 bytes):
+`downloads/` 8 GiB, `extracted/` 3 GiB, `temp/` 1 GiB, and 12 GiB total across
+all files under the dataset root, including metadata and in-progress files.
+Downloads are staged in `temp/` and moved into `downloads/` only after a
+successful, size-checked transfer. The downloader does not automatically
+extract videos or make train/validation/test assignments.
 
 ```bat
-python scripts\faceforensics_download_v4.py data\raw\faceforensics -d original -c c23 -t videos
-python scripts\faceforensics_download_v4.py data\raw\faceforensics -d Deepfakes -c c23 -t videos
+python scripts\faceforensics_download_v4.py -d original -c c23 -t videos -n 10
+python scripts\faceforensics_download_v4.py -d Deepfakes -c c23 -t videos -n 10
 ```
 
-Use `-n 10` for a small test download. Downloaded videos are raw inputs and are
-not automatically assigned to train, validation, or test manifests.
+The limits are checked against existing files before downloading and for every
+streamed chunk; a rejected or interrupted download removes its partial file.
+Downloaded videos are raw inputs and are not automatically assigned to train,
+validation, or test manifests. See `docs/DATASET_PIPELINE.md` for storage and
+preparation details.
 
 The validator enforces split isolation using `video_id` and, when supplied, `source_video_id`, `source_group_id`, and `file_hash`. To compute hashes and review perceptual near-duplicate candidates, run:
 

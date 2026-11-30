@@ -1,4 +1,15 @@
-"""Differentiable orthonormal 2D DCT and radial low/mid/high frequency bands."""
+"""Differentiable orthonormal 2D DCT/FFT and radial low/mid/high frequency bands.
+
+Mathematical conventions:
+- DCT-II: Orthonormal separable transform. Coefficient (u,v) uses basis cos(pi/size * (n+0.5)*k).
+  Axes normalized from DC (0) to Nyquist (1). Radial coordinate r = sqrt(x^2 + y^2) / sqrt(2).
+  Returns real-valued DCT coefficients in frequency domain.
+- FFT: Orthonormal 2D FFT with fftshift. Frequency bins centered at DC.
+  Axes normalized from -1 to 1 (approximately). Same radial normalization.
+  Returns magnitude of FFT coefficients in frequency domain (for comparability with DCT).
+- SRM: Three fixed 3x3 residual filters (Steganalysis Rich Models inspired).
+  Returns spatial-domain filtered residuals (different representation; documented).
+"""
 import math
 
 import torch
@@ -12,6 +23,11 @@ def dct_matrix(size: int, device=None, dtype=None):
     scale = torch.full((size,), math.sqrt(2.0 / size), device=device, dtype=dtype or torch.float32)
     scale[0] = math.sqrt(1.0 / size)
     return matrix * scale[:, None]
+
+
+def idct_matrix(size: int, device=None, dtype=None):
+    """Inverse orthonormal DCT-II matrix (equals transpose of forward matrix)."""
+    return dct_matrix(size, device, dtype).T
 
 
 class FrequencyBands(nn.Module):
@@ -28,7 +44,15 @@ class FrequencyBands(nn.Module):
             raise ValueError("selected_bands must be a non-empty subset of low, mid, high")
 
     def masks(self, size, device=None, dtype=None):
-        """Return mutually exclusive and exhaustive radial masks."""
+        """Return mutually exclusive and exhaustive radial masks.
+
+        For DCT: coords range from 0 (DC) to 1 (Nyquist bin). Radius normalized by sqrt(2),
+        so corner (1,1) has radius 1.0.
+
+        For FFT: coords range from -1 to ~1 after fftshift. Radius uses same normalization,
+        so corner has radius < 1.0 (depends on grid size). This means identical thresholds
+        select different proportions; thresholds are method-specific hyperparameters.
+        """
         dtype = dtype or torch.float32
         if self.method == "dct":
             coords = torch.arange(size, device=device, dtype=dtype) / max(size - 1, 1)
@@ -56,11 +80,12 @@ class FrequencyBands(nn.Module):
             basis = dct_matrix(size, x.device, x.dtype)
             coeff = torch.matmul(torch.matmul(basis, x), basis.T)
             separated = coeff[:, None] * masks[None, :, None, :, :]
-        else:
+        else:  # fft
+            # Return coefficient magnitudes in frequency domain for consistency with DCT
             coeff = torch.fft.fftshift(torch.fft.fft2(x, norm="ortho"), dim=(-2, -1))
             radial_masks = masks[:, None, :, :]
-            separated = torch.fft.ifft2(torch.fft.ifftshift(
-                coeff[:, None] * radial_masks[None], dim=(-2, -1)), norm="ortho").real
+            masked = coeff[:, None] * radial_masks[None]
+            separated = masked.abs()  # Magnitude: real-valued, comparable to DCT coefficients
         indices = [{"low": 0, "mid": 1, "high": 2}[name] for name in self.selected_bands]
         return separated[:, indices].flatten(1, 2)
 

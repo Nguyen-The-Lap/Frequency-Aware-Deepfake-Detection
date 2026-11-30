@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--kind", choices=["rgb", "frequency", "dual"], default="rgb")
     parser.add_argument("--fusion", choices=["concat", "gated"], default="concat")
     parser.add_argument("--frequency-method", choices=["dct", "fft", "srm"], default="dct")
+    parser.add_argument("--frequency-bands", help="Comma-separated frequency bands (low,mid,high)")
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--device", default="auto")
@@ -33,8 +34,10 @@ def main():
     device = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
     ds = FrameDataset(args.manifest, image_size=args.image_size)
     loader = DataLoader(ds, batch_size=args.batch_size, shuffle=False)
+    selected_bands = tuple(args.frequency_bands.split(",")) if args.frequency_bands else None
     model = DeepfakeDetector(args.kind, pretrained=False, fusion=args.fusion,
-                             frequency_method=args.frequency_method).to(device)
+                             frequency_method=args.frequency_method,
+                             selected_bands=selected_bands).to(device)
     state = torch.load(args.checkpoint, map_location=device, weights_only=False)
     model.load_state_dict(state.get("model_state_dict", state))
     model.eval()
@@ -71,6 +74,7 @@ def main():
             "kind": args.kind,
             "fusion": args.fusion,
             "frequency_method": args.frequency_method,
+            "frequency_bands": args.frequency_bands,
             "corruption": args.corruption,
             "severity": args.severity,
             "seed": args.seed,

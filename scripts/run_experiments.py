@@ -1,114 +1,405 @@
+#!/usr/bin/env python
+"""Reproducible experiment runner for frequency-aware deepfake detection.
+
+Reads configs/experiments.yaml, executes each condition with configuration
+snapshots (git hash, seed, manifest checksums, dependency versions), and
+records video-level metrics. Supports resuming interrupted experiments.
+"""
 import argparse
+import hashlib
 import json
+import os
 import subprocess
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 
+import torch
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.utils.reproducibility import seed_everything
 
-def command_args(script, args):
-    return [sys.executable, str(script), *args]
+
+def get_git_hash() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
+        ).strip()
+    except Exception:
+        return "unknown"
 
 
-def run(name, args):
-    print(f"\n== {name} ==")
-    subprocess.run(command_args(Path(__file__).with_name(args[0]), args[1]), check=True)
+def get_dependency_versions() -> Dict[str, str]:
+    versions = {}
+    try:
+        versions["torch"] = torch.__version__
+        versions["cuda_available"] = torch.cuda.is_available()
+        if torch.cuda.is_available():
+            versions["cuda_version"] = torch.version.cuda
+    except Exception:
+        pass
+    try:
+        import torchvision
+        versions["torchvision"] = torchvision.__version__
+    except Exception:
+        pass
+    try:
+        import cv2
+        versions["opencv"] = cv2.__version__
+    except Exception:
+        pass
+    try:
+        import numpy
+        versions["numpy"] = numpy.__version__
+    except Exception:
+        pass
+    try:
+        import pandas
+        versions["pandas"] = pandas.__version__
+    except Exception:
+        pass
+    try:
+        import sklearn
+        versions["sklearn"] = sklearn.__version__
+    except Exception:
+        pass
+    return versions
+
+
+def file_checksum(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest_checksums(manifest_paths: Dict[str, Optional[str]]) -> Dict[str, str]:
+    checksums = {}
+    for split, path in manifest_paths.items():
+        if path and Path(path).exists():
+            checksums[split] = file_checksum(Path(path))
+        else:
+            checksums[split] = "missing"
+    return checksums
+
+
+def load_experiment_config(config_path: Path) -> Dict[str, Any]:
+    with config_path.open("r") as f:
+        return yaml.safe_load(f)
+
+
+def build_experiment_grid(exp_config: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build list of experiment configurations from experiments.yaml."""
+    experiments = []
+
+    # Baseline
+    baseline = exp_config.get("baseline", {})
+    if baseline:
+        experiments.append({"name": "baseline", **baseline})
+
+    # Branch ablation
+    for i, cond in enumerate(exp_config.get("branch_ablation", [])):
+        experiments.append({"name": f"branch_ablation_{i}", **cond})
+
+    # Frequency ablation
+    for i, cond in enumerate(exp_config.get("frequency_ablation", [])):
+        experiments.append({"name": f"frequency_ablation_{i}", **cond})
+
+    # Frequency bands ablation
+    for i, cond in enumerate(exp_config.get("frequency_bands_ablation", [])):
+        experiments.append({"name": f"frequency_bands_ablation_{i}", **cond})
+
+    # Robustness
+    robustness = exp_config.get("robustness", {})
+    corruptions = robustness.get("corruptions", [])
+    severities = robustness.get("severities", [1])
+    seeds = robustness.get("seeds", [42])
+    for corr in corruptions:
+        for sev in severities:
+            for seed in seeds:
+                experiments.append({
+                    "name": f"robustness_{corr}_sev{sev}_seed{seed}",
+                    "corruption": corr,
+                    "severity": sev,
+                    "seed": seed,
+                })
+
+    return experiments
+
+
+def run_training(
+    config_path: Path,
+    kind: str,
+    fusion: str,
+    frequency_method: str,
+    frequency_bands: Optional[str],
+    pretrained: bool,
+    run_name: str,
+    epochs: int,
+    output_dir: Path,
+    seed: int,
+) -> Optional[Path]:
+    """Run training script and return checkpoint path."""
+    import subprocess
+
+    cmd = [
+        sys.executable, "scripts/train.py",
+        "--config", str(config_path),
+        "--kind", kind,
+        "--fusion", fusion,
+        "--frequency-method", frequency_method,
+        "--run-name", run_name,
+        "--epochs", str(epochs),
+    ]
+    if frequency_bands:
+        cmd.extend(["--frequency-bands", frequency_bands])
+    if not pretrained:
+        cmd.append("--no-pretrained")
+
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=3600)
+
+    if result.returncode != 0:
+        print(f"Training failed for {run_name}:")
+        print(result.stdout)
+        print(result.stderr, file=sys.stderr)
+        return None
+
+    checkpoint = output_dir / "checkpoints" / f"{run_name}.pt"
+    if checkpoint.exists():
+        return checkpoint
+    return None
+
+
+def run_evaluation(
+    checkpoint: Path,
+    manifest: str,
+    kind: str,
+    fusion: str,
+    frequency_method: str,
+    frequency_bands: Optional[str],
+    image_size: int,
+    batch_size: int,
+    device: str,
+    corruption: Optional[str],
+    severity: int,
+    seed: int,
+    output_path: Path,
+) -> Optional[Dict[str, Any]]:
+    """Run evaluation script and return metrics."""
+    import subprocess
+
+    cmd = [
+        sys.executable, "scripts/evaluate.py",
+        "--manifest", manifest,
+        "--checkpoint", str(checkpoint),
+        "--kind", kind,
+        "--fusion", fusion,
+        "--frequency-method", frequency_method,
+        "--image-size", str(image_size),
+        "--batch-size", str(batch_size),
+        "--device", device,
+        "--seed", str(seed),
+        "--output", str(output_path),
+    ]
+    if frequency_bands:
+        cmd.extend(["--frequency-bands", frequency_bands])
+    if corruption:
+        cmd.extend(["--corruption", corruption, "--severity", str(severity)])
+
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800)
+
+    if result.returncode != 0:
+        print(f"Evaluation failed for {output_path}:")
+        print(result.stdout)
+        print(result.stderr, file=sys.stderr)
+        return None
+
+    if output_path.exists():
+        with output_path.open("r") as f:
+            return json.load(f)
+    return None
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run configured training and evaluation experiments.")
-    parser.add_argument("--config", default="configs/default.yaml")
-    parser.add_argument("--grid", default="configs/experiments.yaml")
-    parser.add_argument("--no-pretrained", action="store_true")
-    parser.add_argument("--epochs", type=int)
+    parser = argparse.ArgumentParser(description="Run experiment grid")
+    parser.add_argument("--config", default="configs/experiments.yaml")
+    parser.add_argument("--data-config", default="configs/default.yaml")
+    parser.add_argument("--output-dir", default="outputs/experiments")
+    parser.add_argument("--resume", action="store_true", help="Resume from existing results")
+    parser.add_argument("--dry-run", action="store_true", help="Print experiment plan without running")
+    parser.add_argument("--only", nargs="+", help="Only run experiments matching these names")
+    parser.add_argument("--skip-training", action="store_true", help="Skip training, only evaluate existing checkpoints")
     args = parser.parse_args()
 
-    root = Path(__file__).resolve().parents[1]
-    cfg = yaml.safe_load((root / args.config).read_text(encoding="utf-8"))
-    grid = yaml.safe_load((root / args.grid).read_text(encoding="utf-8"))
-    data = cfg["data"]
-    manifests = [
-        ("test", data["test_csv"]),
-        ("unseen", data["unseen_csv"]),
-    ]
+    exp_config = load_experiment_config(Path(args.config))
+    data_config = load_experiment_config(Path(args.data_config))
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    experiment_rows = []
-    ablations = [grid["baseline"], *grid.get("branch_ablation", [])]
-    seen_names = set()
-    for index, experiment in enumerate(ablations):
-        kind = experiment["kind"]
-        fusion = experiment.get("fusion", "concat")
-        method = experiment.get("frequency_method", "dct")
-        run_name = f"{index:02d}_{kind}_{fusion}_{method}"
-        if run_name in seen_names:
-            run_name += f"_{index}"
-        seen_names.add(run_name)
+    # Build experiment grid
+    experiments = build_experiment_grid(exp_config)
 
-        train_args = [
-            "--config", str(root / args.config),
-            "--kind", kind,
-            "--fusion", fusion,
-            "--frequency-method", method,
-            "--run-name", run_name,
-        ]
-        if args.no_pretrained:
-            train_args.append("--no-pretrained")
-        if args.epochs:
-            train_args.extend(["--epochs", str(args.epochs)])
-        run(f"training {run_name}", ["train.py", *train_args])
+    if args.only:
+        experiments = [e for e in experiments if any(name in e["name"] for name in args.only)]
 
-        checkpoint = root / cfg["output_dir"] / "checkpoints" / f"{run_name}.pt"
-        for split, manifest in manifests:
-            if not manifest or not (root / manifest).is_file():
+    # Load or create results index
+    index_path = output_dir / "experiment_index.json"
+    if args.resume and index_path.exists():
+        with index_path.open("r") as f:
+            index = json.load(f)
+        completed = {e["name"] for e in index.get("completed", [])}
+        print(f"Resuming: {len(completed)} experiments already completed")
+    else:
+        index = {
+            "created": datetime.now().isoformat(),
+            "git_hash": get_git_hash(),
+            "dependencies": get_dependency_versions(),
+            "data_config": data_config,
+            "manifest_checksums": manifest_checksums({
+                "train": data_config["data"]["train_csv"],
+                "val": data_config["data"]["val_csv"],
+                "test": data_config["data"]["test_csv"],
+                "unseen": data_config["data"].get("unseen_csv"),
+            }),
+            "completed": [],
+            "failed": [],
+        }
+        completed = set()
+
+    if args.dry_run:
+        print("Experiment plan:")
+        for exp in experiments:
+            status = "[done]" if exp["name"] in completed else "[pending]"
+            print(f"  {status}: {exp['name']} - {exp}")
+        return
+
+    for exp in experiments:
+        name = exp["name"]
+        if name in completed:
+            print(f"Skipping {name} (already completed)")
+            continue
+
+        print(f"\n{'='*60}")
+        print(f"Running experiment: {name}")
+        print(f"{'='*60}")
+
+        seed = exp.get("seed", data_config["seed"])
+        seed_everything(seed)
+
+        # Training parameters
+        kind = exp.get("kind", data_config["model"]["kind"])
+        fusion = exp.get("fusion", data_config["model"]["fusion"])
+        frequency_method = exp.get("frequency_method", "dct")
+        frequency_bands = exp.get("frequency_bands")
+        pretrained = data_config["model"]["pretrained"]
+        epochs = data_config["epochs"]
+        image_size = data_config["image_size"]
+        batch_size = data_config["batch_size"]
+        device = data_config["device"]
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+
+        run_name = name
+        exp_output_dir = output_dir / name
+        exp_output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Save experiment config snapshot
+        exp_snapshot = {
+            "name": name,
+            "git_hash": index["git_hash"],
+            "seed": seed,
+            "dependencies": index["dependencies"],
+            "manifest_checksums": index["manifest_checksums"],
+            "config": exp,
+            "data_config": data_config,
+            "timestamp": datetime.now().isoformat(),
+        }
+        (exp_output_dir / "config_snapshot.json").write_text(json.dumps(exp_snapshot, indent=2))
+
+        checkpoint = None
+        if not args.skip_training:
+            print(f"Training {run_name}...")
+            checkpoint = run_training(
+                Path(args.data_config), kind, fusion, frequency_method,
+                frequency_bands, pretrained, run_name, epochs,
+                output_dir, seed,
+            )
+            if checkpoint is None:
+                print(f"Training failed for {name}")
+                index["failed"].append({"name": name, "reason": "training_failed", "timestamp": datetime.now().isoformat()})
+                with index_path.open("w") as f:
+                    json.dump(index, f, indent=2)
                 continue
-            result = root / cfg["output_dir"] / "results" / f"{run_name}_{split}.json"
-            evaluate_args = [
-                "--manifest", str(root / manifest),
-                "--checkpoint", str(checkpoint),
-                "--kind", kind,
-                "--fusion", fusion,
-                "--frequency-method", method,
-                "--output", str(result),
-            ]
-            if split == "test":
-                evaluate_args.extend([
-                    "--predictions-output",
-                    str(root / cfg["output_dir"] / "results" / f"{run_name}_predictions.csv"),
-                ])
-            run(f"evaluation {run_name} {split}", ["evaluate.py", *evaluate_args])
-            experiment_rows.append({"run": run_name, "split": split, "result": str(result)})
+            # Copy checkpoint to experiment dir
+            import shutil
+            shutil.copy2(checkpoint, exp_output_dir / "checkpoint.pt")
+        else:
+            checkpoint = output_dir / "checkpoints" / f"{run_name}.pt"
+            if not checkpoint.exists():
+                print(f"Checkpoint not found: {checkpoint}")
+                index["failed"].append({"name": name, "reason": "checkpoint_missing", "timestamp": datetime.now().isoformat()})
+                with index_path.open("w") as f:
+                    json.dump(index, f, indent=2)
+                continue
 
-        for corruption in grid.get("robustness", {}).get("corruptions", []):
-            for severity in grid.get("robustness", {}).get("severities", []):
-                if not (root / data["test_csv"]).is_file():
-                    continue
-                result = root / cfg["output_dir"] / "results" / f"{run_name}_robust_{corruption}_{severity}.json"
-                evaluate_args = [
-                    "--manifest", str(root / data["test_csv"]),
-                    "--checkpoint", str(checkpoint),
-                    "--kind", kind,
-                    "--fusion", fusion,
-                    "--frequency-method", method,
-                    "--corruption", corruption,
-                    "--severity", str(severity),
-                    "--output", str(result),
-                ]
-                run(f"robustness {run_name} {corruption} {severity}",
-                    ["evaluate.py", *evaluate_args])
-                experiment_rows.append({
-                    "run": run_name,
-                    "split": "test",
-                    "corruption": corruption,
-                    "severity": severity,
-                    "result": str(result),
-                })
+        # Evaluation
+        eval_results = {}
+        test_manifest = data_config["data"]["test_csv"]
+        unseen_manifest = data_config["data"].get("unseen_csv")
 
-    summary_path = root / cfg["output_dir"] / "results" / "experiment_summary.json"
-    summary_path.parent.mkdir(parents=True, exist_ok=True)
-    summary_path.write_text(json.dumps({"experiments": experiment_rows}, indent=2), encoding="utf-8")
-    print(f"\nExperiment summary: {summary_path}")
+        corruption = exp.get("corruption")
+        severity = exp.get("severity", 1)
+
+        # Test set evaluation
+        test_output = exp_output_dir / "test_metrics.json"
+        metrics = run_evaluation(
+            checkpoint, test_manifest, kind, fusion, frequency_method,
+            frequency_bands, image_size, batch_size, device,
+            corruption, severity, seed, test_output,
+        )
+        if metrics:
+            eval_results["test"] = metrics
+            print(f"Test video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
+
+        # Unseen set evaluation
+        if unseen_manifest and Path(unseen_manifest).exists():
+            unseen_output = exp_output_dir / "unseen_metrics.json"
+            metrics = run_evaluation(
+                checkpoint, unseen_manifest, kind, fusion, frequency_method,
+                frequency_bands, image_size, batch_size, device,
+                corruption, severity, seed, unseen_output,
+            )
+            if metrics:
+                eval_results["unseen"] = metrics
+                print(f"Unseen video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
+
+        # Save experiment result
+        result = {
+            "name": name,
+            "config": exp,
+            "seed": seed,
+            "checkpoint": str(checkpoint),
+            "eval_results": eval_results,
+            "timestamp": datetime.now().isoformat(),
+        }
+        (exp_output_dir / "result.json").write_text(json.dumps(result, indent=2))
+
+        index["completed"].append(result)
+        with index_path.open("w") as f:
+            json.dump(index, f, indent=2)
+
+        print(f"Completed {name}")
+
+    print(f"\nAll experiments done. Results in {output_dir}")
+    print(f"Index: {index_path}")
 
 
 if __name__ == "__main__":
+    import os
     main()

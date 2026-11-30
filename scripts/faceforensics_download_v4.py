@@ -2,7 +2,7 @@
 """Download the FaceForensics++ public data release.
 
 Example:
-    python scripts/faceforensics_download_v4.py data/raw/faceforensics -d original -c c23 -t videos
+    python scripts/faceforensics_download_v4.py -d original -c c23 -t videos -n 10
 
 This script only downloads files after the user confirms the FaceForensics terms
 of use. Dataset access and split assignments remain the responsibility of the
@@ -10,15 +10,23 @@ user.
 """
 import argparse
 import json
-import os
 import sys
-import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
 from tqdm import tqdm
 
+
+GIB = 1024**3
+TOTAL_LIMIT_BYTES = 12 * GIB
+DIRECTORY_LIMITS = {
+    "downloads": 8 * GIB,
+    "extracted": 3 * GIB,
+    "temp": 1 * GIB,
+}
+DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+REQUEST_TIMEOUT_SECONDS = 60
 
 FILELIST_URL = "misc/filelist.json"
 DEEPFAKE_DETECTION_URL = "misc/deepfake_detection_filenames.json"
@@ -61,10 +69,15 @@ SERVER_URLS = {
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Download FaceForensics++ v2 public data.",
+        description="Download FaceForensics++ v2 data within strict storage quotas.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("output_path", help="Output directory.")
+    parser.add_argument(
+        "output_path",
+        nargs="?",
+        default="data/FaceForensics++",
+        help="Dataset root; downloaded files are placed in its downloads/ directory.",
+    )
     parser.add_argument(
         "-d",
         "--dataset",
@@ -116,61 +129,186 @@ def parse_args():
     return args
 
 
-def reporthook(start_time):
-    def hook(count, block_size, total_size):
-        if count == 0:
-            return
-        elapsed = max(time.time() - start_time, 0.001)
-        downloaded = count * block_size
-        percent = int(downloaded * 100 / total_size) if total_size > 0 else 0
-        speed = downloaded / elapsed / 1024
-        sys.stdout.write(
-            "\rProgress: {}%, {:.1f} MB, {:.1f} KB/s, {:.0f} seconds passed".format(
-                percent,
-                downloaded / (1024 * 1024),
-                speed,
-                elapsed,
+def _file_sizes(root):
+    sizes = {name: 0 for name in DIRECTORY_LIMITS}
+    total = 0
+    if not root.exists():
+        return sizes, total
+
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise RuntimeError(f"Symlinks are not allowed in the dataset root: {path}")
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        total += size
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            continue
+        if relative.parts and relative.parts[0] in sizes:
+            sizes[relative.parts[0]] += size
+    return sizes, total
+
+
+class StorageBudget:
+    """Track bytes written by this process and enforce per-directory and root limits."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.directories = {
+            name: self.root / name for name in (*DIRECTORY_LIMITS, "metadata")
+        }
+        self.root.mkdir(parents=True, exist_ok=True)
+        for directory in self.directories.values():
+            if directory.is_symlink():
+                raise RuntimeError(f"Dataset directory must not be a symlink: {directory}")
+            directory.mkdir(parents=True, exist_ok=True)
+
+        self.used, self.total_used = _file_sizes(self.root)
+        self._check_existing_usage()
+
+    def _check_existing_usage(self):
+        for name, limit in DIRECTORY_LIMITS.items():
+            if self.used[name] > limit:
+                raise RuntimeError(
+                    f"{name}/ already uses {self.used[name]} bytes; "
+                    f"its limit is {limit} bytes."
+                )
+        if self.total_used > TOTAL_LIMIT_BYTES:
+            raise RuntimeError(
+                f"Dataset root already uses {self.total_used} bytes; "
+                f"the total limit is {TOTAL_LIMIT_BYTES} bytes."
             )
-        )
-        sys.stdout.flush()
 
-    return hook
+    def require_capacity(self, directory_name, additional_bytes):
+        if additional_bytes < 0:
+            raise ValueError("additional_bytes must not be negative")
+        self.require_directory_capacity(directory_name, additional_bytes)
+        if self.total_used + additional_bytes > TOTAL_LIMIT_BYTES:
+            raise RuntimeError(
+                "Dataset total quota exceeded: "
+                f"{self.total_used} + {additional_bytes} > {TOTAL_LIMIT_BYTES} bytes."
+            )
+
+    def require_directory_capacity(self, directory_name, additional_bytes):
+        if additional_bytes < 0:
+            raise ValueError("additional_bytes must not be negative")
+        if directory_name not in DIRECTORY_LIMITS:
+            raise ValueError(f"No per-directory quota configured for {directory_name!r}")
+        directory_limit = DIRECTORY_LIMITS[directory_name]
+        if self.used[directory_name] + additional_bytes > directory_limit:
+            raise RuntimeError(
+                f"{directory_name}/ quota exceeded: "
+                f"{self.used[directory_name]} + {additional_bytes} > {directory_limit} bytes."
+            )
+
+    def record_write(self, directory_name, byte_count):
+        self.used[directory_name] += byte_count
+        self.total_used += byte_count
+
+    def record_move(self, source_name, destination_name, byte_count):
+        self.used[source_name] -= byte_count
+        self.used[destination_name] += byte_count
 
 
-def download_file(url, out_file, report_progress=False):
+def _safe_destination(root, filename):
+    relative = Path(filename)
+    if (
+        relative.is_absolute()
+        or len(relative.parts) != 1
+        or relative.name in {"", ".", ".."}
+        or "/" in filename
+        or "\\" in filename
+    ):
+        raise ValueError(f"Unsafe filename from dataset file list: {filename!r}")
+    destination = (Path(root) / filename).resolve()
+    if not destination.is_relative_to(Path(root).resolve()):
+        raise ValueError(f"Download path escapes its destination: {filename!r}")
+    return destination
+
+
+def download_file(url, out_file, budget, report_progress=False):
     out_file = Path(out_file)
-    out_file.parent.mkdir(parents=True, exist_ok=True)
     if out_file.is_file():
         print("WARNING: skipping existing file " + str(out_file))
         return
 
-    fd, temporary = tempfile.mkstemp(dir=str(out_file.parent), suffix=".part")
-    os.close(fd)
+    downloads_root = budget.directories["downloads"].resolve()
+    if not out_file.resolve().is_relative_to(downloads_root):
+        raise ValueError(f"Download destination must be inside downloads/: {out_file}")
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    if not out_file.resolve().is_relative_to(downloads_root):
+        raise ValueError(f"Download destination must be inside downloads/: {out_file}")
+
+    temporary_root = budget.directories["temp"]
+    temporary = temporary_root / f"{out_file.name}.{time.time_ns()}.part"
+    written = 0
     try:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            content_length = response.headers.get("Content-Length")
+            if content_length is not None:
+                expected_size = int(content_length)
+                budget.require_capacity("temp", expected_size)
+                budget.require_directory_capacity("downloads", expected_size)
+
+            start_time = time.time()
+            with temporary.open("xb") as target:
+                while True:
+                    chunk = response.read(DOWNLOAD_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    budget.require_capacity("temp", len(chunk))
+                    target.write(chunk)
+                    budget.record_write("temp", len(chunk))
+                    written += len(chunk)
+                    if report_progress:
+                        elapsed = max(time.time() - start_time, 0.001)
+                        speed = written / elapsed / 1024
+                        sys.stdout.write(
+                            f"\rDownloaded {written / (1024 * 1024):.1f} MiB, "
+                            f"{speed:.1f} KiB/s"
+                        )
+                        sys.stdout.flush()
+            if content_length is not None and written != expected_size:
+                raise OSError(
+                    f"Incomplete download from {url}: expected {expected_size} bytes, "
+                    f"received {written}."
+                )
+
+        budget.require_directory_capacity("downloads", written)
+        temporary.rename(out_file)
+        budget.record_move("temp", "downloads", written)
         if report_progress:
-            urllib.request.urlretrieve(url, temporary, reporthook=reporthook(time.time()))
-        else:
-            urllib.request.urlretrieve(url, temporary)
-        Path(temporary).replace(out_file)
+            print()
     except Exception:
-        Path(temporary).unlink(missing_ok=True)
+        if temporary.exists():
+            temporary.unlink()
+            budget.used["temp"] -= written
+            budget.total_used -= written
         raise
 
 
-def download_files(filenames, base_url, output_path, report_progress=True):
+def download_files(filenames, base_url, output_path, budget, report_progress=True):
     output_path = Path(output_path)
+    downloads_root = budget.directories["downloads"].resolve()
+    if not output_path.resolve().is_relative_to(downloads_root):
+        raise ValueError(f"Download directory must be inside downloads/: {output_path}")
     output_path.mkdir(parents=True, exist_ok=True)
+    if not output_path.resolve().is_relative_to(downloads_root):
+        raise ValueError(f"Download directory must be inside downloads/: {output_path}")
     iterator = tqdm(filenames) if report_progress else filenames
     for filename in iterator:
         download_file(
             base_url + filename,
-            output_path / filename,
+            _safe_destination(output_path, filename),
+            budget,
             report_progress=False,
         )
 
 
 def load_json(url):
-    with urllib.request.urlopen(url) as response:
+    with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT_SECONDS) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -190,8 +328,8 @@ def main(args):
     confirm_terms(args)
 
     datasets = [args.dataset] if args.dataset != "all" else list(ALL_DATASETS)
-    output_path = Path(args.output_path)
-    output_path.mkdir(parents=True, exist_ok=True)
+    budget = StorageBudget(args.output_path)
+    output_path = budget.directories["downloads"]
 
     for dataset in datasets:
         dataset_path = DATASETS[dataset]
@@ -200,7 +338,12 @@ def main(args):
             print("Downloading original YouTube videos.")
             is_info = "info" in dataset
             destination = output_path / ("downloaded_videos_info.zip" if is_info else "downloaded_videos.zip")
-            download_file(args.base_url + "/" + dataset_path, destination, report_progress=True)
+            download_file(
+                args.base_url + "/" + dataset_path,
+                destination,
+                budget,
+                report_progress=True,
+            )
             continue
 
         print(
@@ -236,6 +379,7 @@ def main(args):
                 [filename + ".mp4" for filename in filelist],
                 base_url,
                 destination,
+                budget,
             )
         elif args.type == "masks":
             if "original" in dataset:
@@ -251,6 +395,7 @@ def main(args):
                 [filename + ".mp4" for filename in filelist],
                 base_url,
                 destination,
+                budget,
             )
         else:
             if dataset != "Deepfakes":
@@ -260,11 +405,12 @@ def main(args):
             print("Output path:", destination)
             for folder in tqdm(filelist):
                 folder_url = args.deepfakes_model_url + folder + "/"
-                folder_destination = destination / folder
+                folder_destination = _safe_destination(destination, folder)
                 download_files(
                     DEEPFAKES_MODEL_NAMES,
                     folder_url,
                     folder_destination,
+                    budget,
                     report_progress=False,
                 )
 

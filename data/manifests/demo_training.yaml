@@ -1,0 +1,21 @@
+seed: 42
+image_size: 64
+batch_size: 8
+num_workers: 0
+epochs: 3
+learning_rate: 0.0001
+weight_decay: 0.0001
+patience: 2
+device: cpu
+model:
+  kind: rgb
+  pretrained: false
+  fusion: concat
+data:
+  train_csv: data/manifests/demo_train.csv
+  val_csv: data/manifests/demo_val.csv
+  test_csv: data/manifests/demo_test.csv
+  image_column: image_path
+  label_column: label
+  video_column: video_id
+output_dir: outputs/demo

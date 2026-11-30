@@ -9,6 +9,13 @@ frequency_ablation:
   - {kind: frequency, frequency_method: fft}
   - {kind: frequency, frequency_method: dct}
   - {kind: frequency, frequency_method: srm}
+frequency_bands_ablation:
+  - {kind: frequency, frequency_method: dct, frequency_bands: "low"}
+  - {kind: frequency, frequency_method: dct, frequency_bands: "mid"}
+  - {kind: frequency, frequency_method: dct, frequency_bands: "high"}
+  - {kind: frequency, frequency_method: dct, frequency_bands: "low,mid"}
+  - {kind: frequency, frequency_method: dct, frequency_bands: "mid,high"}
+  - {kind: frequency, frequency_method: dct, frequency_bands: "low,mid,high"}
 robustness:
   corruptions: [jpeg, blur, resize, noise]
   severities: [1, 2, 3, 4, 5]

@@ -1,6 +1,20 @@
 # Dataset pipeline status
 
-Acquire FF++ and Celeb-DF v2 only through their official access processes. This repository does not download restricted data or contain dataset metadata. Keep dataset roots separate and preserve official split assignments. FF++ is for train/validation/internal test; Celeb-DF v2 is held out for cross-dataset evaluation.
+Acquire FF++ and Celeb-DF v2 only through their official access processes and
+preserve official split assignments. The FF++ downloader requires the user's
+terms confirmation and does not include credentials, split files, or dataset
+metadata. Keep dataset roots separate. FF++ is for train/validation/internal
+test; Celeb-DF v2 is held out for cross-dataset evaluation.
+
+The downloader defaults to `data/FaceForensics++/` with `downloads/`,
+`extracted/`, `temp/`, and `metadata/` subdirectories. Its enforced allocation
+is 8 GiB for downloads, 3 GiB for extracted files, 1 GiB for temporary files,
+and 12 GiB total over every file inside the root, including metadata and
+partial downloads. Limits use binary GiB (1 GiB = 1,073,741,824 bytes). Existing
+files count against the limits. Downloads are streamed to `temp/`, capped
+before each write, then moved into `downloads/`; failed transfers remove their
+partial file. Do not have another process write into this dataset root while a
+download is running. The downloader does not extract videos.
 
 The supported input today is an extracted-frame CSV. Required columns are `image_path,label,video_id`; recommended provenance columns are `source_video_id,source_group_id,original_video_id,manipulation_method,dataset_name,split,frame_index,timestamp,extraction_config_id,file_hash,perceptual_hash`. Paths are interpreted relative to the invoking process unless absolute.
 

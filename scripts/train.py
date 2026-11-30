@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--kind", choices=["rgb", "frequency", "dual"])
     parser.add_argument("--fusion", choices=["concat", "gated"])
     parser.add_argument("--frequency-method", choices=["dct", "fft", "srm"], default="dct")
+    parser.add_argument("--frequency-bands", help="Comma-separated frequency bands (low,mid,high)")
     parser.add_argument("--no-pretrained", action="store_true", help="Initialize EfficientNet randomly; do not fetch weights")
     parser.add_argument("--run-name", help="Output name for the checkpoint and history log")
     parser.add_argument("--epochs", type=int, help="Override the configured epoch count")
@@ -40,8 +41,10 @@ def main():
                               num_workers=cfg["num_workers"], pin_memory=device.startswith("cuda"))
     val_loader = DataLoader(val_ds, batch_size=cfg["batch_size"], shuffle=False, num_workers=cfg["num_workers"])
     kind, fusion = args.kind or model_cfg["kind"], args.fusion or model_cfg["fusion"]
+    selected_bands = tuple(args.frequency_bands.split(",")) if args.frequency_bands else None
     model = DeepfakeDetector(kind=kind, pretrained=model_cfg["pretrained"] and not args.no_pretrained,
-                             fusion=fusion, frequency_method=args.frequency_method)
+                             fusion=fusion, frequency_method=args.frequency_method,
+                             selected_bands=selected_bands)
     trainer = Trainer(model, device, cfg["learning_rate"], cfg["weight_decay"], cfg["patience"])
     run_name = args.run_name or f"ffpp_{kind}"
     run = Path(cfg["output_dir"]) / "checkpoints" / f"{run_name}.pt"
