@@ -8,10 +8,11 @@ records video-level metrics. Supports resuming interrupted experiments.
 import argparse
 import hashlib
 import json
+import logging
 import os
+import shutil
 import subprocess
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -21,6 +22,14 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.utils.reproducibility import seed_everything
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
 
 
 def get_git_hash() -> str:
@@ -144,8 +153,6 @@ def run_training(
     seed: int,
 ) -> Optional[Path]:
     """Run training script and return checkpoint path."""
-    import subprocess
-
     cmd = [
         sys.executable, "scripts/train.py",
         "--config", str(config_path),
@@ -164,9 +171,9 @@ def run_training(
     result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=3600)
 
     if result.returncode != 0:
-        print(f"Training failed for {run_name}:")
-        print(result.stdout)
-        print(result.stderr, file=sys.stderr)
+        logger.error(f"Training failed for {run_name}:")
+        logger.error(result.stdout)
+        logger.error(result.stderr)
         return None
 
     checkpoint = output_dir / "checkpoints" / f"{run_name}.pt"
@@ -191,8 +198,6 @@ def run_evaluation(
     output_path: Path,
 ) -> Optional[Dict[str, Any]]:
     """Run evaluation script and return metrics."""
-    import subprocess
-
     cmd = [
         sys.executable, "scripts/evaluate.py",
         "--manifest", manifest,
@@ -215,9 +220,9 @@ def run_evaluation(
     result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800)
 
     if result.returncode != 0:
-        print(f"Evaluation failed for {output_path}:")
-        print(result.stdout)
-        print(result.stderr, file=sys.stderr)
+        logger.error(f"Evaluation failed for {output_path}:")
+        logger.error(result.stdout)
+        logger.error(result.stderr)
         return None
 
     if output_path.exists():
@@ -254,7 +259,7 @@ def main():
         with index_path.open("r") as f:
             index = json.load(f)
         completed = {e["name"] for e in index.get("completed", [])}
-        print(f"Resuming: {len(completed)} experiments already completed")
+        logger.info(f"Resuming: {len(completed)} experiments already completed")
     else:
         index = {
             "created": datetime.now().isoformat(),
@@ -273,21 +278,21 @@ def main():
         completed = set()
 
     if args.dry_run:
-        print("Experiment plan:")
+        logger.info("Experiment plan:")
         for exp in experiments:
             status = "[done]" if exp["name"] in completed else "[pending]"
-            print(f"  {status}: {exp['name']} - {exp}")
+            logger.info(f"  {status}: {exp['name']} - {exp}")
         return
 
     for exp in experiments:
         name = exp["name"]
         if name in completed:
-            print(f"Skipping {name} (already completed)")
+            logger.info(f"Skipping {name} (already completed)")
             continue
 
-        print(f"\n{'='*60}")
-        print(f"Running experiment: {name}")
-        print(f"{'='*60}")
+        logger.info(f"\n{'='*60}")
+        logger.info(f"Running experiment: {name}")
+        logger.info(f"{'='*60}")
 
         seed = exp.get("seed", data_config["seed"])
         seed_everything(seed)
@@ -324,25 +329,24 @@ def main():
 
         checkpoint = None
         if not args.skip_training:
-            print(f"Training {run_name}...")
+            logger.info(f"Training {run_name}...")
             checkpoint = run_training(
                 Path(args.data_config), kind, fusion, frequency_method,
                 frequency_bands, pretrained, run_name, epochs,
                 output_dir, seed,
             )
             if checkpoint is None:
-                print(f"Training failed for {name}")
+                logger.error(f"Training failed for {name}")
                 index["failed"].append({"name": name, "reason": "training_failed", "timestamp": datetime.now().isoformat()})
                 with index_path.open("w") as f:
                     json.dump(index, f, indent=2)
                 continue
             # Copy checkpoint to experiment dir
-            import shutil
             shutil.copy2(checkpoint, exp_output_dir / "checkpoint.pt")
         else:
             checkpoint = output_dir / "checkpoints" / f"{run_name}.pt"
             if not checkpoint.exists():
-                print(f"Checkpoint not found: {checkpoint}")
+                logger.error(f"Checkpoint not found: {checkpoint}")
                 index["failed"].append({"name": name, "reason": "checkpoint_missing", "timestamp": datetime.now().isoformat()})
                 with index_path.open("w") as f:
                     json.dump(index, f, indent=2)
@@ -365,7 +369,7 @@ def main():
         )
         if metrics:
             eval_results["test"] = metrics
-            print(f"Test video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
+            logger.info(f"Test video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
 
         # Unseen set evaluation
         if unseen_manifest and Path(unseen_manifest).exists():
@@ -377,7 +381,7 @@ def main():
             )
             if metrics:
                 eval_results["unseen"] = metrics
-                print(f"Unseen video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
+                logger.info(f"Unseen video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
 
         # Save experiment result
         result = {
@@ -394,12 +398,11 @@ def main():
         with index_path.open("w") as f:
             json.dump(index, f, indent=2)
 
-        print(f"Completed {name}")
+        logger.info(f"Completed {name}")
 
-    print(f"\nAll experiments done. Results in {output_dir}")
-    print(f"Index: {index_path}")
+    logger.info(f"\nAll experiments done. Results in {output_dir}")
+    logger.info(f"Index: {index_path}")
 
 
 if __name__ == "__main__":
-    import os
     main()

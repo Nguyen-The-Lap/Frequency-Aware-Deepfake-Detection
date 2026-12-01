@@ -1,8 +1,17 @@
 import argparse
 import json
+import logging
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
 
 
 def main():
@@ -12,6 +21,10 @@ def main():
     args = parser.parse_args()
 
     input_path = Path(args.input)
+    if not input_path.exists():
+        logger.error(f"Input file not found: {input_path}")
+        return
+
     summary = json.loads(input_path.read_text(encoding="utf-8"))
     rows = []
     for item in summary["experiments"]:
@@ -26,9 +39,11 @@ def main():
 
     if not rows:
         raise ValueError("No test result files were found")
+
     names = [row[0] for row in rows]
     accuracy = [row[1] for row in rows]
     auc = [row[2] for row in rows]
+
     figure, axes = plt.subplots(1, 2, figsize=(12, 5))
     axes[0].bar(names, accuracy)
     axes[0].set_title("Video Accuracy")
@@ -41,10 +56,11 @@ def main():
     for axis in axes:
         axis.tick_params(axis="x", rotation=45)
     figure.tight_layout()
+
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_path, dpi=150)
-    print(f"Figure: {output_path}")
+    logger.info(f"Figure saved to: {output_path}")
 
 
 if __name__ == "__main__":

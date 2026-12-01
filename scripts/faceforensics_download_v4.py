@@ -10,12 +10,21 @@ user.
 """
 import argparse
 import json
+import logging
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
 from tqdm import tqdm
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
 
 
 GIB = 1024**3
@@ -231,7 +240,7 @@ def _safe_destination(root, filename):
 def download_file(url, out_file, budget, report_progress=False):
     out_file = Path(out_file)
     if out_file.is_file():
-        print("WARNING: skipping existing file " + str(out_file))
+        logger.warning(f"Skipping existing file: {out_file}")
         return
 
     downloads_root = budget.directories["downloads"].resolve()
@@ -315,12 +324,12 @@ def load_json(url):
 def confirm_terms(args):
     if getattr(args, "yes", False):
         return
-    print("By pressing Enter, you confirm that you have agreed to the FaceForensics terms of use:")
-    print(args.tos_url)
+    logger.info("By pressing Enter, you confirm that you have agreed to the FaceForensics terms of use:")
+    logger.info(args.tos_url)
     try:
         input("Press Enter to continue, or CTRL-C to exit: ")
     except KeyboardInterrupt:
-        print("\nDownload cancelled.")
+        logger.info("\nDownload cancelled.")
         raise SystemExit(0)
 
 
@@ -335,7 +344,7 @@ def main(args):
         dataset_path = DATASETS[dataset]
 
         if "original_youtube_videos" in dataset:
-            print("Downloading original YouTube videos.")
+            logger.info("Downloading original YouTube videos.")
             is_info = "info" in dataset
             destination = output_path / ("downloaded_videos_info.zip" if is_info else "downloaded_videos.zip")
             download_file(
@@ -346,7 +355,7 @@ def main(args):
             )
             continue
 
-        print(
+        logger.info(
             'Downloading {} of dataset "{}"'.format(
                 args.type,
                 dataset_path,
@@ -368,13 +377,13 @@ def main(args):
                         filelist.append("_".join(reversed(pair)))
 
         if args.num_videos is not None and args.num_videos > 0:
-            print("Downloading the first {} videos".format(args.num_videos))
+            logger.info("Downloading the first {} videos".format(args.num_videos))
             filelist = filelist[: args.num_videos]
 
         if args.type == "videos":
             base_url = args.base_url + "{}/{}/videos/".format(dataset_path, args.compression)
             destination = output_path / dataset_path / args.compression / "videos"
-            print("Output path:", destination)
+            logger.info("Output path: %s", destination)
             download_files(
                 [filename + ".mp4" for filename in filelist],
                 base_url,
@@ -383,14 +392,14 @@ def main(args):
             )
         elif args.type == "masks":
             if "original" in dataset:
-                print("Masks are only available for manipulated data; skipping original.")
+                logger.info("Masks are only available for manipulated data; skipping original.")
                 continue
             if "FaceShifter" in dataset:
-                print("Masks are not available for FaceShifter; skipping.")
+                logger.info("Masks are not available for FaceShifter; skipping.")
                 continue
             base_url = args.base_url + "{}/masks/videos/".format(dataset_path)
             destination = output_path / dataset_path / "masks" / "videos"
-            print("Output path:", destination)
+            logger.info("Output path: %s", destination)
             download_files(
                 [filename + ".mp4" for filename in filelist],
                 base_url,
@@ -399,10 +408,10 @@ def main(args):
             )
         else:
             if dataset != "Deepfakes":
-                print("Models are only available for Deepfakes; skipping.")
+                logger.info("Models are only available for Deepfakes; skipping.")
                 continue
             destination = output_path / dataset_path / "models"
-            print("Output path:", destination)
+            logger.info("Output path: %s", destination)
             for folder in tqdm(filelist):
                 folder_url = args.deepfakes_model_url + folder + "/"
                 folder_destination = _safe_destination(destination, folder)
