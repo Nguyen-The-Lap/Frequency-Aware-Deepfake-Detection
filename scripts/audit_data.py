@@ -1,4 +1,5 @@
 """Create leakage and duplicate review reports from one or more frame manifests."""
+
 import argparse
 import json
 import logging
@@ -54,7 +55,9 @@ def main():
 
     data["file_hash"], data["perceptual_hash"] = hashes, phashes
 
-    key_cols = [c for c in ("source_group_id", "source_video_id", "video_id") if c in data]
+    key_cols = [
+        c for c in ("source_group_id", "source_video_id", "video_id") if c in data
+    ]
     if "source_group_id" not in data:
         # Fallback is deliberately conservative: this encodes only known video identity.
         data["source_group_id"] = data.video_id.astype(str)
@@ -77,7 +80,11 @@ def main():
                     }
                 )
 
-    valid = data[data.perceptual_hash.ne("")].drop_duplicates("resolved_path").reset_index(drop=True)
+    valid = (
+        data[data.perceptual_hash.ne("")]
+        .drop_duplicates("resolved_path")
+        .reset_index(drop=True)
+    )
 
     near = []
     for i, j in candidate_pairs(valid.perceptual_hash.tolist(), args.phash_distance):
@@ -135,14 +142,23 @@ def main():
         ),
     }
 
-    (out / "leakage_report.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out / "leakage_report.json").write_text(
+        json.dumps(summary, indent=2), encoding="utf-8"
+    )
     pd.DataFrame(
         [{"type": "cross_split_conflict", **r} for r in conflicts]
         + [{"type": "uncertain_near_duplicate", **r} for r in near]
     ).to_csv(out / "leakage_report.csv", index=False)
     (out / "split_integrity_report.json").write_text(
         json.dumps(
-            {"status": "review_required" if conflicts or near or errors else "no_detected_conflicts", **summary},
+            {
+                "status": (
+                    "review_required"
+                    if conflicts or near or errors
+                    else "no_detected_conflicts"
+                ),
+                **summary,
+            },
             indent=2,
         ),
         encoding="utf-8",

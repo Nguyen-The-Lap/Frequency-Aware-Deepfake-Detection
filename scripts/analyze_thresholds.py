@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Analyze thresholds from frame predictions.")
+    parser = argparse.ArgumentParser(
+        description="Analyze thresholds from frame predictions."
+    )
     parser.add_argument("--predictions", required=True)
     parser.add_argument("--output", default="outputs/results/threshold_analysis.json")
     args = parser.parse_args()

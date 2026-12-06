@@ -15,7 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Plot experiment JSON result summaries.")
+    parser = argparse.ArgumentParser(
+        description="Plot experiment JSON result summaries."
+    )
     parser.add_argument("--input", default="outputs/results/experiment_summary.json")
     parser.add_argument("--output", default="outputs/figures/results.png")
     args = parser.parse_args()
@@ -35,7 +37,9 @@ def main():
             continue
         report = json.loads(result_path.read_text(encoding="utf-8"))
         if item["split"] == "test":
-            rows.append((item["run"], report["video"]["accuracy"], report["video"]["roc_auc"]))
+            rows.append(
+                (item["run"], report["video"]["accuracy"], report["video"]["roc_auc"])
+            )
 
     if not rows:
         raise ValueError("No test result files were found")

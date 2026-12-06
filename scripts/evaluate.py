@@ -31,8 +31,12 @@ def main():
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--kind", choices=["rgb", "frequency", "dual"], default="rgb")
     parser.add_argument("--fusion", choices=["concat", "gated"], default="concat")
-    parser.add_argument("--frequency-method", choices=["dct", "fft", "srm"], default="dct")
-    parser.add_argument("--frequency-bands", help="Comma-separated frequency bands (low,mid,high)")
+    parser.add_argument(
+        "--frequency-method", choices=["dct", "fft", "srm"], default="dct"
+    )
+    parser.add_argument(
+        "--frequency-bands", help="Comma-separated frequency bands (low,mid,high)"
+    )
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--device", default="auto")
@@ -55,7 +59,9 @@ def main():
     ds = FrameDataset(args.manifest, image_size=args.image_size)
     loader = DataLoader(ds, batch_size=args.batch_size, shuffle=False)
 
-    selected_bands = tuple(args.frequency_bands.split(",")) if args.frequency_bands else None
+    selected_bands = (
+        tuple(args.frequency_bands.split(",")) if args.frequency_bands else None
+    )
 
     model = DeepfakeDetector(
         args.kind,
@@ -75,7 +81,9 @@ def main():
         for batch in loader:
             images = batch["image"].to(device)
             if args.corruption:
-                images = corrupt_batch(images, args.corruption, args.severity, seed=args.seed)
+                images = corrupt_batch(
+                    images, args.corruption, args.severity, seed=args.seed
+                )
             logits = model(images)
             scores.extend(logits.softmax(1)[:, 1].cpu().numpy())
             labels.extend(batch["label"].numpy())
@@ -91,11 +99,13 @@ def main():
     if args.predictions_output:
         predictions_path = Path(args.predictions_output)
         predictions_path.parent.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame({
-            "video_id": videos,
-            "label": labels,
-            "score": np.asarray(scores, dtype=float),
-        }).to_csv(predictions_path, index=False)
+        pd.DataFrame(
+            {
+                "video_id": videos,
+                "label": labels,
+                "score": np.asarray(scores, dtype=float),
+            }
+        ).to_csv(predictions_path, index=False)
         logger.info(f"Saved frame predictions to {predictions_path}")
 
     if args.output:
@@ -120,4 +130,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

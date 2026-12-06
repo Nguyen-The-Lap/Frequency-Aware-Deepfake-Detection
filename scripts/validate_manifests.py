@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check CSV manifests for video leakage.")
+    parser = argparse.ArgumentParser(
+        description="Check CSV manifests for video leakage."
+    )
     parser.add_argument("--train", required=True)
     parser.add_argument("--val", required=True)
     parser.add_argument("--test", required=True)
@@ -33,4 +35,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -4,7 +4,6 @@ import logging
 import sys
 from pathlib import Path
 
-import pandas as pd
 import torch
 import yaml
 from torch.utils.data import DataLoader
@@ -29,11 +28,23 @@ def main():
     parser.add_argument("--config", default="configs/default.yaml")
     parser.add_argument("--kind", choices=["rgb", "frequency", "dual"])
     parser.add_argument("--fusion", choices=["concat", "gated"])
-    parser.add_argument("--frequency-method", choices=["dct", "fft", "srm"], default="dct")
-    parser.add_argument("--frequency-bands", help="Comma-separated frequency bands (low,mid,high)")
-    parser.add_argument("--no-pretrained", action="store_true", help="Initialize EfficientNet randomly; do not fetch weights")
-    parser.add_argument("--run-name", help="Output name for the checkpoint and history log")
-    parser.add_argument("--epochs", type=int, help="Override the configured epoch count")
+    parser.add_argument(
+        "--frequency-method", choices=["dct", "fft", "srm"], default="dct"
+    )
+    parser.add_argument(
+        "--frequency-bands", help="Comma-separated frequency bands (low,mid,high)"
+    )
+    parser.add_argument(
+        "--no-pretrained",
+        action="store_true",
+        help="Initialize EfficientNet randomly; do not fetch weights",
+    )
+    parser.add_argument(
+        "--run-name", help="Output name for the checkpoint and history log"
+    )
+    parser.add_argument(
+        "--epochs", type=int, help="Override the configured epoch count"
+    )
     args = parser.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
@@ -41,7 +52,8 @@ def main():
     cols = (data["image_column"], data["label_column"], data["video_column"])
 
     counts = validate_split_manifests(
-        {"train": data["train_csv"], "val": data["val_csv"], "test": data["test_csv"]}, *cols
+        {"train": data["train_csv"], "val": data["val_csv"], "test": data["test_csv"]},
+        *cols,
     )
     logger.info(f"Validated FF++ manifests: {counts}")
 
@@ -78,7 +90,9 @@ def main():
 
     kind = args.kind or model_cfg["kind"]
     fusion = args.fusion or model_cfg["fusion"]
-    selected_bands = tuple(args.frequency_bands.split(",")) if args.frequency_bands else None
+    selected_bands = (
+        tuple(args.frequency_bands.split(",")) if args.frequency_bands else None
+    )
 
     model = DeepfakeDetector(
         kind=kind,
@@ -115,4 +129,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

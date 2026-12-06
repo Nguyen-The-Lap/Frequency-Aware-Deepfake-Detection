@@ -15,7 +15,9 @@ def _manifest(tmp_path, name, video, label):
     image = tmp_path / f"{name}.jpg"
     assert cv2.imwrite(str(image), np.full((24, 24, 3), 127, np.uint8))
     csv = tmp_path / f"{name}.csv"
-    pd.DataFrame([{"image_path": str(image), "label": label, "video_id": video}]).to_csv(csv, index=False)
+    pd.DataFrame(
+        [{"image_path": str(image), "label": label, "video_id": video}]
+    ).to_csv(csv, index=False)
     return csv
 
 
@@ -83,10 +85,28 @@ def test_source_group_cross_split_rejected(tmp_path):
     a, b = tmp_path / "train.csv", tmp_path / "test.csv"
     image = tmp_path / "shared.jpg"
     assert cv2.imwrite(str(image), np.zeros((10, 10, 3), np.uint8))
-    pd.DataFrame([{"image_path":str(image),"label":0,"video_id":"real-1","source_group_id":"source-1"}]).to_csv(a,index=False)
-    pd.DataFrame([{"image_path":str(image),"label":1,"video_id":"fake-1","source_group_id":"source-1"}]).to_csv(b,index=False)
+    pd.DataFrame(
+        [
+            {
+                "image_path": str(image),
+                "label": 0,
+                "video_id": "real-1",
+                "source_group_id": "source-1",
+            }
+        ]
+    ).to_csv(a, index=False)
+    pd.DataFrame(
+        [
+            {
+                "image_path": str(image),
+                "label": 1,
+                "video_id": "fake-1",
+                "source_group_id": "source-1",
+            }
+        ]
+    ).to_csv(b, index=False)
     with pytest.raises(ValueError, match="source_group_id"):
-        validate_split_manifests({"train":a,"test":b})
+        validate_split_manifests({"train": a, "test": b})
 
 
 @pytest.mark.parametrize("method", ["dct", "fft", "srm"])
@@ -101,7 +121,9 @@ def test_frequency_ablation_frontends(method):
 def test_metrics_frame_and_video_level():
     result = evaluate_predictions([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9])
     assert result["accuracy"] == 1.0 and result["roc_auc"] == 1.0
-    videos = aggregate_video_predictions(["a", "a", "b", "b"], [0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9])
+    videos = aggregate_video_predictions(
+        ["a", "a", "b", "b"], [0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]
+    )
     assert len(videos) == 2
     assert evaluate_predictions(videos.label, videos.score)["accuracy"] == 1.0
 
@@ -135,13 +157,12 @@ def test_dct_mask_boundary_consistency():
     """Mask boundaries should be consistent with thresholds."""
     layer = FrequencyBands(low=0.1, high=0.5, method="dct")
     masks = layer.masks(100)
-    # Count pixels in each band
+    # Count pixels in low band
     low_count = masks[0].sum().item()
-    mid_count = masks[1].sum().item()
-    high_count = masks[2].sum().item()
     total = 100 * 100
     # Low band should be approximately pi * low^2 * total
     import math
+
     expected_low = math.pi * 0.1**2 * total / 2  # quarter circle area
     # Allow 20% tolerance due to discretization
     assert abs(low_count - expected_low) / expected_low < 0.2
@@ -249,9 +270,9 @@ def test_dct_masked_reconstruction():
     x = torch.rand(1, 3, 32, 32)
     layer = FrequencyBands(method="dct", selected_bands=("low", "mid", "high"))
     masks = layer.masks(32)
-    basis = layer.masks(32)  # Use the same mask logic
     # Actually compute DCT
     from src.models.frequency import dct_matrix
+
     basis_mat = dct_matrix(32, x.device, x.dtype)
     coeff = torch.matmul(torch.matmul(basis_mat, x), basis_mat.T)
     # Apply masks
@@ -259,4 +280,3 @@ def test_dct_masked_reconstruction():
     # Sum across bands
     reconstructed_coeff = separated.sum(1)
     assert torch.allclose(reconstructed_coeff, coeff, atol=1e-5)
-

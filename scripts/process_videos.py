@@ -1,4 +1,5 @@
 """Deterministic CSV-driven face-frame extraction; never fetches dataset files."""
+
 import argparse
 import hashlib
 import json
@@ -25,7 +26,11 @@ logger = logging.getLogger(__name__)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--videos", required=True, help="CSV with video_path,label,video_id and provenance columns")
+    parser.add_argument(
+        "--videos",
+        required=True,
+        help="CSV with video_path,label,video_id and provenance columns",
+    )
     parser.add_argument("--config", required=True, help="YAML processing parameters")
     parser.add_argument("--output", default="data/processed")
     args = parser.parse_args()
@@ -41,16 +46,24 @@ def main():
     source = pd.read_csv(args.videos)
     required = {"video_path", "video_id", "label"}
     if required - set(source.columns):
-        raise ValueError(f"Video CSV missing columns: {sorted(required - set(source.columns))}")
+        raise ValueError(
+            f"Video CSV missing columns: {sorted(required - set(source.columns))}"
+        )
 
     manifest_path = out / "manifest.csv"
     failures_path = out / "processing_failures.csv"
 
-    existing = pd.read_csv(manifest_path).to_dict("records") if manifest_path.exists() else []
+    existing = (
+        pd.read_csv(manifest_path).to_dict("records") if manifest_path.exists() else []
+    )
     completed = {str(row.get("video_id")) for row in existing}
-    failures = pd.read_csv(failures_path).to_dict("records") if failures_path.exists() else []
+    failures = (
+        pd.read_csv(failures_path).to_dict("records") if failures_path.exists() else []
+    )
 
-    detector_path = cfg.get("face_cascade") or (Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml")
+    detector_path = cfg.get("face_cascade") or (
+        Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+    )
     cascade = cv2.CascadeClassifier(str(detector_path))
     if cascade.empty():
         raise RuntimeError(f"Unable to load face detector: {detector_path}")
@@ -82,7 +95,9 @@ def main():
             if total < 1 or fps <= 0:
                 raise ValueError("Invalid frame count or FPS")
 
-            indices = sorted(set(np.linspace(0, total - 1, frame_count).round().astype(int)))
+            indices = sorted(
+                set(np.linspace(0, total - 1, frame_count).round().astype(int))
+            )
             video_records = []
             source_hash = sha256_file(path)
             written = 0
@@ -94,12 +109,16 @@ def main():
                     raise ValueError(f"Frame decode failed at index {index}")
 
                 gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-                faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
+                faces = cascade.detectMultiScale(
+                    gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24)
+                )
                 if len(faces) == 0:
                     raise ValueError(f"No face detected at sampled frame {index}")
 
                 # Largest detected face; deterministic tie-breaking by coordinate ordering.
-                x, y, w, h = sorted(faces.tolist(), key=lambda b: (-b[2] * b[3], b[1], b[0]))[0]
+                x, y, w, h = sorted(
+                    faces.tolist(), key=lambda b: (-b[2] * b[3], b[1], b[0])
+                )[0]
                 pad = int(max(w, h) * margin)
                 x0 = max(0, x - pad)
                 y0 = max(0, y - pad)
@@ -107,16 +126,25 @@ def main():
                 y1 = min(image.shape[0], y + h + pad)
 
                 crop = cv2.resize(
-                    image[y0:y1, x0:x1], (resolution, resolution), interpolation=cv2.INTER_AREA
+                    image[y0:y1, x0:x1],
+                    (resolution, resolution),
+                    interpolation=cv2.INTER_AREA,
                 )
 
-                target = frames_dir / f"{hashlib.sha256(video_id.encode()).hexdigest()[:16]}_{index:08d}.jpg"
+                target = (
+                    frames_dir
+                    / f"{hashlib.sha256(video_id.encode()).hexdigest()[:16]}_{index:08d}.jpg"
+                )
                 if not cv2.imwrite(
-                    str(target), crop, [cv2.IMWRITE_JPEG_QUALITY, int(cfg.get("jpeg_quality", 95))]
+                    str(target),
+                    crop,
+                    [cv2.IMWRITE_JPEG_QUALITY, int(cfg.get("jpeg_quality", 95))],
                 ):
                     raise OSError(f"Image write failed: {target}")
 
-                record = {key: row[key] for key in source.columns if key != "video_path"}
+                record = {
+                    key: row[key] for key in source.columns if key != "video_path"
+                }
                 record.update(
                     image_path=str(target.resolve()),
                     dataset_name=row.get("dataset_name", ""),
@@ -150,9 +178,10 @@ def main():
             logger.error(f"FAILED {video_id}: {exc}")
 
         pd.DataFrame(existing).to_csv(manifest_path, index=False)
-        pd.DataFrame(failures, columns=["video_id", "video_path", "reason", "extraction_config_id"]).to_csv(
-            failures_path, index=False
-        )
+        pd.DataFrame(
+            failures,
+            columns=["video_id", "video_path", "reason", "extraction_config_id"],
+        ).to_csv(failures_path, index=False)
 
     metadata = {
         "extraction_config_id": config_id,
@@ -162,7 +191,9 @@ def main():
         "seed": seed,
         "note": "Sampling is deterministic linspace; seed is recorded but not used by this strategy.",
     }
-    (out / "processing_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    (out / "processing_metadata.json").write_text(
+        json.dumps(metadata, indent=2), encoding="utf-8"
+    )
     logger.info(f"manifest: {manifest_path}; failures: {failures_path}")
 
 

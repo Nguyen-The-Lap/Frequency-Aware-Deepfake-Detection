@@ -5,6 +5,7 @@ Reads configs/experiments.yaml, executes each condition with configuration
 snapshots (git hash, seed, manifest checksums, dependency versions), and
 records video-level metrics. Supports resuming interrupted experiments.
 """
+
 import argparse
 import hashlib
 import json
@@ -52,26 +53,31 @@ def get_dependency_versions() -> Dict[str, str]:
         pass
     try:
         import torchvision
+
         versions["torchvision"] = torchvision.__version__
     except Exception:
         pass
     try:
         import cv2
+
         versions["opencv"] = cv2.__version__
     except Exception:
         pass
     try:
         import numpy
+
         versions["numpy"] = numpy.__version__
     except Exception:
         pass
     try:
         import pandas
+
         versions["pandas"] = pandas.__version__
     except Exception:
         pass
     try:
         import sklearn
+
         versions["sklearn"] = sklearn.__version__
     except Exception:
         pass
@@ -130,12 +136,14 @@ def build_experiment_grid(exp_config: Dict[str, Any]) -> List[Dict[str, Any]]:
     for corr in corruptions:
         for sev in severities:
             for seed in seeds:
-                experiments.append({
-                    "name": f"robustness_{corr}_sev{sev}_seed{seed}",
-                    "corruption": corr,
-                    "severity": sev,
-                    "seed": seed,
-                })
+                experiments.append(
+                    {
+                        "name": f"robustness_{corr}_sev{sev}_seed{seed}",
+                        "corruption": corr,
+                        "severity": sev,
+                        "seed": seed,
+                    }
+                )
 
     return experiments
 
@@ -154,13 +162,20 @@ def run_training(
 ) -> Optional[Path]:
     """Run training script and return checkpoint path."""
     cmd = [
-        sys.executable, "scripts/train.py",
-        "--config", str(config_path),
-        "--kind", kind,
-        "--fusion", fusion,
-        "--frequency-method", frequency_method,
-        "--run-name", run_name,
-        "--epochs", str(epochs),
+        sys.executable,
+        "scripts/train.py",
+        "--config",
+        str(config_path),
+        "--kind",
+        kind,
+        "--fusion",
+        fusion,
+        "--frequency-method",
+        frequency_method,
+        "--run-name",
+        run_name,
+        "--epochs",
+        str(epochs),
     ]
     if frequency_bands:
         cmd.extend(["--frequency-bands", frequency_bands])
@@ -199,17 +214,28 @@ def run_evaluation(
 ) -> Optional[Dict[str, Any]]:
     """Run evaluation script and return metrics."""
     cmd = [
-        sys.executable, "scripts/evaluate.py",
-        "--manifest", manifest,
-        "--checkpoint", str(checkpoint),
-        "--kind", kind,
-        "--fusion", fusion,
-        "--frequency-method", frequency_method,
-        "--image-size", str(image_size),
-        "--batch-size", str(batch_size),
-        "--device", device,
-        "--seed", str(seed),
-        "--output", str(output_path),
+        sys.executable,
+        "scripts/evaluate.py",
+        "--manifest",
+        manifest,
+        "--checkpoint",
+        str(checkpoint),
+        "--kind",
+        kind,
+        "--fusion",
+        fusion,
+        "--frequency-method",
+        frequency_method,
+        "--image-size",
+        str(image_size),
+        "--batch-size",
+        str(batch_size),
+        "--device",
+        device,
+        "--seed",
+        str(seed),
+        "--output",
+        str(output_path),
     ]
     if frequency_bands:
         cmd.extend(["--frequency-bands", frequency_bands])
@@ -236,10 +262,20 @@ def main():
     parser.add_argument("--config", default="configs/experiments.yaml")
     parser.add_argument("--data-config", default="configs/default.yaml")
     parser.add_argument("--output-dir", default="outputs/experiments")
-    parser.add_argument("--resume", action="store_true", help="Resume from existing results")
-    parser.add_argument("--dry-run", action="store_true", help="Print experiment plan without running")
-    parser.add_argument("--only", nargs="+", help="Only run experiments matching these names")
-    parser.add_argument("--skip-training", action="store_true", help="Skip training, only evaluate existing checkpoints")
+    parser.add_argument(
+        "--resume", action="store_true", help="Resume from existing results"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print experiment plan without running"
+    )
+    parser.add_argument(
+        "--only", nargs="+", help="Only run experiments matching these names"
+    )
+    parser.add_argument(
+        "--skip-training",
+        action="store_true",
+        help="Skip training, only evaluate existing checkpoints",
+    )
     args = parser.parse_args()
 
     exp_config = load_experiment_config(Path(args.config))
@@ -251,7 +287,9 @@ def main():
     experiments = build_experiment_grid(exp_config)
 
     if args.only:
-        experiments = [e for e in experiments if any(name in e["name"] for name in args.only)]
+        experiments = [
+            e for e in experiments if any(name in e["name"] for name in args.only)
+        ]
 
     # Load or create results index
     index_path = output_dir / "experiment_index.json"
@@ -266,12 +304,14 @@ def main():
             "git_hash": get_git_hash(),
             "dependencies": get_dependency_versions(),
             "data_config": data_config,
-            "manifest_checksums": manifest_checksums({
-                "train": data_config["data"]["train_csv"],
-                "val": data_config["data"]["val_csv"],
-                "test": data_config["data"]["test_csv"],
-                "unseen": data_config["data"].get("unseen_csv"),
-            }),
+            "manifest_checksums": manifest_checksums(
+                {
+                    "train": data_config["data"]["train_csv"],
+                    "val": data_config["data"]["val_csv"],
+                    "test": data_config["data"]["test_csv"],
+                    "unseen": data_config["data"].get("unseen_csv"),
+                }
+            ),
             "completed": [],
             "failed": [],
         }
@@ -325,19 +365,34 @@ def main():
             "data_config": data_config,
             "timestamp": datetime.now().isoformat(),
         }
-        (exp_output_dir / "config_snapshot.json").write_text(json.dumps(exp_snapshot, indent=2))
+        (exp_output_dir / "config_snapshot.json").write_text(
+            json.dumps(exp_snapshot, indent=2)
+        )
 
         checkpoint = None
         if not args.skip_training:
             logger.info(f"Training {run_name}...")
             checkpoint = run_training(
-                Path(args.data_config), kind, fusion, frequency_method,
-                frequency_bands, pretrained, run_name, epochs,
-                output_dir, seed,
+                Path(args.data_config),
+                kind,
+                fusion,
+                frequency_method,
+                frequency_bands,
+                pretrained,
+                run_name,
+                epochs,
+                output_dir,
+                seed,
             )
             if checkpoint is None:
                 logger.error(f"Training failed for {name}")
-                index["failed"].append({"name": name, "reason": "training_failed", "timestamp": datetime.now().isoformat()})
+                index["failed"].append(
+                    {
+                        "name": name,
+                        "reason": "training_failed",
+                        "timestamp": datetime.now().isoformat(),
+                    }
+                )
                 with index_path.open("w") as f:
                     json.dump(index, f, indent=2)
                 continue
@@ -347,7 +402,13 @@ def main():
             checkpoint = output_dir / "checkpoints" / f"{run_name}.pt"
             if not checkpoint.exists():
                 logger.error(f"Checkpoint not found: {checkpoint}")
-                index["failed"].append({"name": name, "reason": "checkpoint_missing", "timestamp": datetime.now().isoformat()})
+                index["failed"].append(
+                    {
+                        "name": name,
+                        "reason": "checkpoint_missing",
+                        "timestamp": datetime.now().isoformat(),
+                    }
+                )
                 with index_path.open("w") as f:
                     json.dump(index, f, indent=2)
                 continue
@@ -363,25 +424,49 @@ def main():
         # Test set evaluation
         test_output = exp_output_dir / "test_metrics.json"
         metrics = run_evaluation(
-            checkpoint, test_manifest, kind, fusion, frequency_method,
-            frequency_bands, image_size, batch_size, device,
-            corruption, severity, seed, test_output,
+            checkpoint,
+            test_manifest,
+            kind,
+            fusion,
+            frequency_method,
+            frequency_bands,
+            image_size,
+            batch_size,
+            device,
+            corruption,
+            severity,
+            seed,
+            test_output,
         )
         if metrics:
             eval_results["test"] = metrics
-            logger.info(f"Test video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
+            logger.info(
+                f"Test video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}"
+            )
 
         # Unseen set evaluation
         if unseen_manifest and Path(unseen_manifest).exists():
             unseen_output = exp_output_dir / "unseen_metrics.json"
             metrics = run_evaluation(
-                checkpoint, unseen_manifest, kind, fusion, frequency_method,
-                frequency_bands, image_size, batch_size, device,
-                corruption, severity, seed, unseen_output,
+                checkpoint,
+                unseen_manifest,
+                kind,
+                fusion,
+                frequency_method,
+                frequency_bands,
+                image_size,
+                batch_size,
+                device,
+                corruption,
+                severity,
+                seed,
+                unseen_output,
             )
             if metrics:
                 eval_results["unseen"] = metrics
-                logger.info(f"Unseen video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}")
+                logger.info(
+                    f"Unseen video ROC-AUC: {metrics.get('video', {}).get('roc_auc', 'N/A'):.4f}"
+                )
 
         # Save experiment result
         result = {

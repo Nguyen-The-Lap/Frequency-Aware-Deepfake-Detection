@@ -10,18 +10,22 @@ Mathematical conventions:
 - SRM: Three fixed 3x3 residual filters (Steganalysis Rich Models inspired).
   Returns spatial-domain filtered residuals (different representation; documented).
 """
+
 import math
 from typing import Optional, Tuple
 
 import torch
 from torch import nn
 
-
 # Cache for DCT matrices to avoid recomputation
 _dct_matrix_cache: dict[Tuple[int, torch.device, torch.dtype], torch.Tensor] = {}
 
 
-def dct_matrix(size: int, device: Optional[torch.device] = None, dtype: Optional[torch.dtype] = None) -> torch.Tensor:
+def dct_matrix(
+    size: int,
+    device: Optional[torch.device] = None,
+    dtype: Optional[torch.dtype] = None,
+) -> torch.Tensor:
     """Compute orthonormal DCT-II matrix with caching.
 
     Args:
@@ -50,7 +54,11 @@ def dct_matrix(size: int, device: Optional[torch.device] = None, dtype: Optional
     return _dct_matrix_cache[key]
 
 
-def idct_matrix(size: int, device: Optional[torch.device] = None, dtype: Optional[torch.dtype] = None) -> torch.Tensor:
+def idct_matrix(
+    size: int,
+    device: Optional[torch.device] = None,
+    dtype: Optional[torch.dtype] = None,
+) -> torch.Tensor:
     """Inverse orthonormal DCT-II matrix (equals transpose of forward matrix).
 
     Args:
@@ -101,7 +109,9 @@ class FrequencyBands(nn.Module):
         self.method = method
         self.selected_bands = tuple(selected_bands or self.VALID_BANDS)
         if not self.selected_bands or set(self.selected_bands) - set(self.VALID_BANDS):
-            raise ValueError(f"selected_bands must be a non-empty subset of {self.VALID_BANDS}")
+            raise ValueError(
+                f"selected_bands must be a non-empty subset of {self.VALID_BANDS}"
+            )
 
     def masks(
         self,
@@ -133,14 +143,18 @@ class FrequencyBands(nn.Module):
         if self.method == "dct":
             coords = torch.arange(size, device=device, dtype=dtype) / max(size - 1, 1)
         else:
-            coords = 2 * (torch.arange(size, device=device, dtype=dtype) - size // 2) / size
+            coords = (
+                2 * (torch.arange(size, device=device, dtype=dtype) - size // 2) / size
+            )
         yy, xx = torch.meshgrid(coords, coords, indexing="ij")
         radius = torch.sqrt(xx.square() + yy.square()) / math.sqrt(2)
-        return torch.stack((
-            radius < self.low,
-            (radius >= self.low) & (radius < self.high),
-            radius >= self.high,
-        )).to(dtype)
+        return torch.stack(
+            (
+                radius < self.low,
+                (radius >= self.low) & (radius < self.high),
+                radius >= self.high,
+            )
+        ).to(dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply frequency transform and select bands.
@@ -170,9 +184,13 @@ class FrequencyBands(nn.Module):
             coeff = torch.fft.fftshift(torch.fft.fft2(x, norm="ortho"), dim=(-2, -1))
             radial_masks = masks[:, None, :, :]
             masked = coeff[:, None] * radial_masks[None]
-            separated = masked.abs()  # Magnitude: real-valued, comparable to DCT coefficients
+            separated = (
+                masked.abs()
+            )  # Magnitude: real-valued, comparable to DCT coefficients
 
-        band_indices = [{"low": 0, "mid": 1, "high": 2}[name] for name in self.selected_bands]
+        band_indices = [
+            {"low": 0, "mid": 1, "high": 2}[name] for name in self.selected_bands
+        ]
         return separated[:, band_indices].flatten(1, 2)
 
     def _srm_forward(self, x: torch.Tensor, size: int) -> torch.Tensor:
@@ -191,7 +209,9 @@ class FrequencyBands(nn.Module):
         # Apply each kernel as separate channel
         out = torch.nn.functional.conv2d(x, weight, padding=1, groups=x.shape[1])
         # out shape: (B, C * 3, H, W) - already matches expected format
-        band_indices = [{"low": 0, "mid": 1, "high": 2}[name] for name in self.selected_bands]
+        band_indices = [
+            {"low": 0, "mid": 1, "high": 2}[name] for name in self.selected_bands
+        ]
         # Reshape to select bands: (B, C, 3, H, W) -> select -> flatten
         out = out.view(x.shape[0], x.shape[1], 3, size, size)
         return out[:, :, band_indices].flatten(1, 2)
@@ -241,20 +261,4 @@ class FrequencyCNN(nn.Module):
         Returns:
             Feature tensor of shape (B, feature_dim).
         """
-        return self.projection(self.features(x).flatten(1))
-
-
-class FrequencyCNN(nn.Module):
-    def __init__(self, width=16, feature_dim=128, in_channels=9):
-        super().__init__()
-        self.features = nn.Sequential(
-            nn.Conv2d(in_channels, width, 3, padding=1, bias=False), nn.BatchNorm2d(width), nn.ReLU(inplace=True),
-            nn.MaxPool2d(2), nn.Conv2d(width, width * 2, 3, padding=1, bias=False),
-            nn.BatchNorm2d(width * 2), nn.ReLU(inplace=True), nn.MaxPool2d(2),
-            nn.Conv2d(width * 2, width * 4, 3, padding=1, bias=False),
-            nn.BatchNorm2d(width * 4), nn.ReLU(inplace=True), nn.AdaptiveAvgPool2d(1),
-        )
-        self.projection = nn.Linear(width * 4, feature_dim)
-
-    def forward(self, x):
         return self.projection(self.features(x).flatten(1))

@@ -1,4 +1,5 @@
 """Scalable, review-oriented file and frame similarity auditing."""
+
 from __future__ import annotations
 
 import hashlib
@@ -40,9 +41,10 @@ def candidate_pairs(hashes: list[str], max_distance: int = 8):
     pairs: set[tuple[int, int]] = set()
     for index, value in enumerate(hashes):
         for band in range(4):
-            key = (band, value[band * 4:(band + 1) * 4])
+            key = (band, value[band * 4 : (band + 1) * 4])
             for other in buckets.get(key, []):
                 pairs.add((other, index))
             buckets.setdefault(key, []).append(index)
-    return [(i, j) for i, j in pairs if hamming_hex(hashes[i], hashes[j]) <= max_distance]
-
+    return [
+        (i, j) for i, j in pairs if hamming_hex(hashes[i], hashes[j]) <= max_distance
+    ]

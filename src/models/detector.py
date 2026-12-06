@@ -52,6 +52,7 @@ class DeepfakeDetector(nn.Module):
         # RGB branch (EfficientNet-B0)
         if kind in {"rgb", "dual"}:
             from torchvision.models import EfficientNet_B0_Weights, efficientnet_b0
+
             weights = EfficientNet_B0_Weights.DEFAULT if pretrained else None
             self.rgb = efficientnet_b0(weights=weights)
             rgb_dim = self.rgb.classifier[1].in_features

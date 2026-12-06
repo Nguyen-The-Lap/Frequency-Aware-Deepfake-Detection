@@ -90,7 +90,9 @@ def test_completed_download_is_moved_from_temp_into_downloads(tmp_path, monkeypa
     assert budget.total_used == 4
 
 
-def test_streaming_total_quota_includes_metadata_and_cleans_partial(tmp_path, monkeypatch):
+def test_streaming_total_quota_includes_metadata_and_cleans_partial(
+    tmp_path, monkeypatch
+):
     _small_limits(monkeypatch, total=5)
     monkeypatch.setattr(
         downloader.urllib.request,
@@ -111,7 +113,9 @@ def test_streaming_total_quota_includes_metadata_and_cleans_partial(tmp_path, mo
     assert budget.total_used == 4
 
 
-@pytest.mark.parametrize("filename", ["../outside.mp4", "nested\\video.mp4", "/absolute.mp4"])
+@pytest.mark.parametrize(
+    "filename", ["../outside.mp4", "nested\\video.mp4", "/absolute.mp4"]
+)
 def test_remote_filelist_paths_cannot_escape_download_directory(tmp_path, filename):
     with pytest.raises(ValueError, match="Unsafe filename"):
         downloader._safe_destination(tmp_path, filename)

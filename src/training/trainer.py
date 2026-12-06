@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import torch
 from torch import nn
@@ -155,7 +155,9 @@ class Trainer:
                     },
                     checkpoint_path,
                 )
-                logger.info(f"  -> New best validation loss: {best:.4f}, saved to {checkpoint_path}")
+                logger.info(
+                    f"  -> New best validation loss: {best:.4f}, saved to {checkpoint_path}"
+                )
             else:
                 stale += 1
                 logger.info(f"  -> No improvement for {stale}/{self.patience} epochs")
@@ -164,4 +166,3 @@ class Trainer:
                     break
 
         return history
-

@@ -8,6 +8,7 @@ This script only downloads files after the user confirms the FaceForensics terms
 of use. Dataset access and split assignments remain the responsibility of the
 user.
 """
+
 import argparse
 import json
 import logging
@@ -171,7 +172,9 @@ class StorageBudget:
         self.root.mkdir(parents=True, exist_ok=True)
         for directory in self.directories.values():
             if directory.is_symlink():
-                raise RuntimeError(f"Dataset directory must not be a symlink: {directory}")
+                raise RuntimeError(
+                    f"Dataset directory must not be a symlink: {directory}"
+                )
             directory.mkdir(parents=True, exist_ok=True)
 
         self.used, self.total_used = _file_sizes(self.root)
@@ -204,7 +207,9 @@ class StorageBudget:
         if additional_bytes < 0:
             raise ValueError("additional_bytes must not be negative")
         if directory_name not in DIRECTORY_LIMITS:
-            raise ValueError(f"No per-directory quota configured for {directory_name!r}")
+            raise ValueError(
+                f"No per-directory quota configured for {directory_name!r}"
+            )
         directory_limit = DIRECTORY_LIMITS[directory_name]
         if self.used[directory_name] + additional_bytes > directory_limit:
             raise RuntimeError(
@@ -324,7 +329,9 @@ def load_json(url):
 def confirm_terms(args):
     if getattr(args, "yes", False):
         return
-    logger.info("By pressing Enter, you confirm that you have agreed to the FaceForensics terms of use:")
+    logger.info(
+        "By pressing Enter, you confirm that you have agreed to the FaceForensics terms of use:"
+    )
     logger.info(args.tos_url)
     try:
         input("Press Enter to continue, or CTRL-C to exit: ")
@@ -346,7 +353,9 @@ def main(args):
         if "original_youtube_videos" in dataset:
             logger.info("Downloading original YouTube videos.")
             is_info = "info" in dataset
-            destination = output_path / ("downloaded_videos_info.zip" if is_info else "downloaded_videos.zip")
+            destination = output_path / (
+                "downloaded_videos_info.zip" if is_info else "downloaded_videos.zip"
+            )
             download_file(
                 args.base_url + "/" + dataset_path,
                 destination,
@@ -364,7 +373,11 @@ def main(args):
 
         if "DeepFakeDetection" in dataset_path or "actors" in dataset_path:
             filepaths = load_json(args.base_url + "/" + DEEPFAKE_DETECTION_URL)
-            filelist = filepaths["actors"] if "actors" in dataset_path else filepaths["DeepFakesDetection"]
+            filelist = (
+                filepaths["actors"]
+                if "actors" in dataset_path
+                else filepaths["DeepFakesDetection"]
+            )
         else:
             file_pairs = load_json(args.base_url + "/" + FILELIST_URL)
             filelist = []
@@ -381,7 +394,9 @@ def main(args):
             filelist = filelist[: args.num_videos]
 
         if args.type == "videos":
-            base_url = args.base_url + "{}/{}/videos/".format(dataset_path, args.compression)
+            base_url = args.base_url + "{}/{}/videos/".format(
+                dataset_path, args.compression
+            )
             destination = output_path / dataset_path / args.compression / "videos"
             logger.info("Output path: %s", destination)
             download_files(
@@ -392,7 +407,9 @@ def main(args):
             )
         elif args.type == "masks":
             if "original" in dataset:
-                logger.info("Masks are only available for manipulated data; skipping original.")
+                logger.info(
+                    "Masks are only available for manipulated data; skipping original."
+                )
                 continue
             if "FaceShifter" in dataset:
                 logger.info("Masks are not available for FaceShifter; skipping.")

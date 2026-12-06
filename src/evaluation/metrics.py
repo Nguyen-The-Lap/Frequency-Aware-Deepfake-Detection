@@ -1,6 +1,7 @@
 """Evaluation metrics for deepfake detection."""
+
 import logging
-from typing import Dict, Tuple
+from typing import Dict
 
 import numpy as np
 import pandas as pd
@@ -68,9 +69,7 @@ def evaluate_predictions(
     else:
         result["roc_auc"] = float("nan")
         result["eer"] = float("nan")
-        logger.warning(
-            "Only one class present in labels; ROC-AUC and EER set to NaN"
-        )
+        logger.warning("Only one class present in labels; ROC-AUC and EER set to NaN")
 
     return result
 

@@ -1,4 +1,5 @@
 """Deterministic evaluation corruptions for tensor batches in [0, 1]."""
+
 import logging
 from typing import Literal
 
@@ -50,14 +51,20 @@ def corrupt_batch(
 def _blur(images: torch.Tensor, severity: int) -> torch.Tensor:
     """Apply average pooling blur."""
     kernel_size = 2 * severity + 1
-    return F.avg_pool2d(images, kernel_size=kernel_size, stride=1, padding=severity).clamp(0, 1)
+    return F.avg_pool2d(
+        images, kernel_size=kernel_size, stride=1, padding=severity
+    ).clamp(0, 1)
 
 
 def _resize(images: torch.Tensor, severity: int) -> torch.Tensor:
     """Apply down-up resize corruption."""
     scale = max(0.1, 1 - 0.16 * severity)
-    small = F.interpolate(images, scale_factor=scale, mode="bilinear", align_corners=False)
-    return F.interpolate(small, size=images.shape[-2:], mode="bilinear", align_corners=False).clamp(0, 1)
+    small = F.interpolate(
+        images, scale_factor=scale, mode="bilinear", align_corners=False
+    )
+    return F.interpolate(
+        small, size=images.shape[-2:], mode="bilinear", align_corners=False
+    ).clamp(0, 1)
 
 
 def _noise(images: torch.Tensor, severity: int, seed: int) -> torch.Tensor:
@@ -93,8 +100,6 @@ def _jpeg(images: torch.Tensor, severity: int) -> torch.Tensor:
 
     result = np.stack(arrays).copy()
     return (
-        torch.from_numpy(result)
-        .to(images.device, images.dtype)
-        .permute(0, 3, 1, 2)
+        torch.from_numpy(result).to(images.device, images.dtype).permute(0, 3, 1, 2)
         / 255
     )

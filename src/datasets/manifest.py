@@ -1,7 +1,8 @@
 """CSV-backed frame manifests and strict video-level split validation."""
+
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import cv2
 import pandas as pd
@@ -165,9 +166,9 @@ class FrameDataset(Dataset):
         if image_size < 1:
             raise ValueError("image_size must be positive")
 
-        self.frame = load_manifest(manifest, image_column, label_column, video_column).reset_index(
-            drop=True
-        )
+        self.frame = load_manifest(
+            manifest, image_column, label_column, video_column
+        ).reset_index(drop=True)
         self.image_column = image_column
         self.label_column = label_column
         self.video_column = video_column
